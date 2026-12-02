@@ -252,6 +252,7 @@ fn run_spawn(args: Vec<String>) -> CliOutput {
         &state_dir,
         |candidate| task.matches(candidate),
         input.agent.as_deref(),
+        input.fresh,
     );
     let spawned = plan.and_then(|plan| {
         if !input.show_prompt {

@@ -3345,24 +3345,30 @@ fn with_released(message: String, note: Option<String>) -> String {
 
 /// `ctrl+t`, or the palette's **spawn agent in terminal**: open a new terminal in the cursor
 /// task's project folder and run an agent on the task there. Nothing is saved; the status row
-/// says what opened, or why nothing did.
+/// says what opened, or why nothing did. A profile with a
+/// `resume` command resumes the task's earlier spawn unless `fresh` (palette **spawn fresh
+/// agent in terminal**).
 fn spawn_board_agent(
     store: &TaskStore,
     domain: &DomainState,
     model: &mut BoardModel,
     target: Option<uuid::Uuid>,
+    fresh: bool,
 ) {
     let Some(target) = target else {
         model.set_message(crate::spawn::SpawnError::UnknownTask.to_string());
         return;
     };
-    let spawned = crate::spawn::plan_loaded(domain, target, store.path(), None).and_then(|plan| {
-        crate::spawn::run(&plan, store.path(), &mut crate::spawn::open_terminal).map(|()| plan)
-    });
+    let spawned =
+        crate::spawn::plan_loaded(domain, target, store.path(), None, fresh).and_then(|plan| {
+            crate::spawn::run(&plan, store.path(), &mut crate::spawn::open_terminal).map(|()| plan)
+        });
     model.set_message(match spawned {
         Ok(plan) => format!(
-            "spawned @{} on T{} in a new terminal",
-            plan.agent, plan.number
+            "{} @{} on T{} in a new terminal",
+            if plan.resumes { "resumed" } else { "spawned" },
+            plan.agent,
+            plan.number
         ),
         Err(error) => error.to_string(),
     });
@@ -4652,8 +4658,10 @@ fn handle_board_intent_with_host(
     } else {
         intent
     };
-    let dispatch_target = if matches!(intent, BoardIntent::DispatchAgain | BoardIntent::SpawnAgent)
-    {
+    let dispatch_target = if matches!(
+        intent,
+        BoardIntent::DispatchAgain | BoardIntent::SpawnAgent | BoardIntent::SpawnAgentFresh
+    ) {
         model.selected_id()
     } else {
         None
@@ -4959,8 +4967,13 @@ fn handle_board_intent_with_host(
         return Ok(false);
     }
 
-    if intent == BoardIntent::SpawnAgent && !save_recovery.is_pending() {
-        spawn_board_agent(store, domain, model, dispatch_target);
+    if matches!(
+        intent,
+        BoardIntent::SpawnAgent | BoardIntent::SpawnAgentFresh
+    ) && !save_recovery.is_pending()
+    {
+        let fresh = intent == BoardIntent::SpawnAgentFresh;
+        spawn_board_agent(store, domain, model, dispatch_target, fresh);
         return Ok(false);
     }
 

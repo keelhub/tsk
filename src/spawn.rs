@@ -101,16 +101,29 @@ pub struct SpawnPlan {
     pub terminal: Vec<String>,
     /// The agent's command, with the prompt as its last argument, and its `env`.
     pub launch: RenderedLaunch,
+    /// This launch runs the profile's `resume` command on an earlier spawn's session.
+    pub resumes: bool,
+    /// Where [`run`] notes that the task was spawned, for a later spawn to resume. `None` for
+    /// a profile without `resume`.
+    pub marker: Option<PathBuf>,
+}
+
+/// Where a spawn of `task` with `agent` is noted: `<state dir>/spawns/<task id>-<agent>`.
+fn marker_path(state_dir: &Path, task: Uuid, agent: &str) -> PathBuf {
+    state_dir.join("spawns").join(format!("{task}-{agent}"))
 }
 
 /// Decide what a spawn of `id` would open, without opening or writing anything. The agent is
-/// `agent` when given, else the task's agent assignee, else `[spawn] agent`.
+/// `agent` when given, else the task's agent assignee, else `[spawn] agent`. With `resume_in`
+/// a state directory, a profile with a `resume` command resumes the task's earlier spawn
+/// noted there; `None` always starts fresh.
 pub fn plan(
     state: &DomainState,
     id: Uuid,
     profiles: &AgentProfiles,
     settings: &SpawnSettings,
     agent: Option<&str>,
+    resume_in: Option<&Path>,
 ) -> Result<SpawnPlan, SpawnError> {
     let task = state.get(id).ok_or(SpawnError::UnknownTask)?;
     let number = task.number.ok_or(SpawnError::UnknownTask)?;
@@ -143,19 +156,22 @@ pub fn plan(
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .unwrap_or_default();
     let steps = crate::dispatch::rendered_steps(task);
-    let mut launch = profile.render_with(
-        SPAWN_PROMPT,
-        &RenderContext {
-            number,
-            title: &task.title,
-            notes: task.notes.as_deref().unwrap_or_default(),
-            steps: &steps,
-            worktree: path,
-            branch: &branch,
-            base: "",
-        },
-        profiles.project(&project),
-    );
+    let context = RenderContext {
+        number,
+        title: &task.title,
+        notes: task.notes.as_deref().unwrap_or_default(),
+        steps: &steps,
+        worktree: path,
+        branch: &branch,
+        base: "",
+    };
+    let project_settings = profiles.project(&project);
+    let resumed = resume_in
+        .filter(|state_dir| marker_path(state_dir, id, &agent).exists())
+        .and_then(|_| profile.render_resume(&context, project_settings));
+    let resumes = resumed.is_some();
+    let mut launch =
+        resumed.unwrap_or_else(|| profile.render_with(SPAWN_PROMPT, &context, project_settings));
     launch
         .env
         .insert(crate::domain::AGENT_ENV.to_string(), agent.clone());
@@ -180,6 +196,8 @@ pub fn plan(
         project,
         terminal,
         launch,
+        resumes,
+        marker: None,
     })
 }
 
@@ -188,6 +206,7 @@ pub fn plan_in(
     state_dir: &Path,
     matches: impl Fn(&crate::domain::Task) -> bool,
     agent: Option<&str>,
+    fresh: bool,
 ) -> Result<SpawnPlan, SpawnError> {
     let state = crate::store::TaskStore::new(state_dir)
         .load()
@@ -198,27 +217,44 @@ pub fn plan_in(
         .find(|task| matches(task))
         .map(|task| task.id)
         .ok_or(SpawnError::UnknownTask)?;
-    plan_loaded(&state, id, state_dir, agent)
+    plan_loaded(&state, id, state_dir, agent, fresh)
 }
 
 /// [`plan`] for a task of an already loaded board, with `config.toml` read from `state_dir`.
+/// `fresh` starts a new session even when an earlier spawn could be resumed.
 pub fn plan_loaded(
     state: &DomainState,
     id: Uuid,
     state_dir: &Path,
     agent: Option<&str>,
+    fresh: bool,
 ) -> Result<SpawnPlan, SpawnError> {
     let config = |error: crate::agents::AgentLoadError| SpawnError::Config(error.to_string());
     let profiles = AgentProfiles::load(state_dir).map_err(config)?;
     let settings = SpawnSettings::load(state_dir).map_err(config)?;
-    plan(state, id, &profiles, &settings, agent)
+    let mut plan = plan(
+        state,
+        id,
+        &profiles,
+        &settings,
+        agent,
+        (!fresh).then_some(state_dir),
+    )?;
+    if profiles
+        .get(&plan.agent)
+        .is_some_and(|profile| profile.resume.is_some())
+    {
+        plan.marker = Some(marker_path(state_dir, id, &plan.agent));
+    }
+    Ok(plan)
 }
 
 /// Starts a terminal: its full command, and the folder to start it in.
 pub type OpenTerminal<'a> = dyn FnMut(&[String], &Path) -> Result<(), String> + 'a;
 
 /// Write the plan's launcher under `state_dir` and hand `open` the terminal's full command
-/// and the folder to start it in. A refused open leaves no launcher behind.
+/// and the folder to start it in. A refused open leaves no launcher behind. An opened
+/// terminal is noted for a later resume when the profile has a `resume` command.
 pub fn run(
     plan: &SpawnPlan,
     state_dir: &Path,
@@ -247,7 +283,16 @@ pub fn run(
     open(&argv, &plan.project).map_err(|reason| {
         host.remove_launcher(&id);
         SpawnError::Terminal(reason)
-    })
+    })?;
+    // Best effort: without the note, the next spawn only starts fresh.
+    if let Some(marker) = &plan.marker {
+        let noted = marker
+            .parent()
+            .map_or(Ok(()), crate::fsperm::ensure_private_dir)
+            .and_then(|()| std::fs::write(marker, b""));
+        drop(noted);
+    }
+    Ok(())
 }
 
 /// How long a terminal gets to refuse its arguments before the spawn counts as opened.
@@ -334,7 +379,7 @@ mod tests {
     fn an_unassigned_task_runs_the_default_agent_in_the_project_folder() {
         let project = temp_dir("project");
         let (state_dir, state, id) = board(CONFIG, Some(&project));
-        let plan = plan_loaded(&state, id, &state_dir, None).expect("plan");
+        let plan = plan_loaded(&state, id, &state_dir, None, false).expect("plan");
         let dir = project.to_string_lossy().into_owned();
 
         assert_eq!(plan.agent, "omp");
@@ -373,16 +418,16 @@ mod tests {
             .assign(id, Some(Assignee::agent("other")))
             .expect("assigned");
 
-        let assigned = plan_loaded(&state, id, &state_dir, None).expect("plan");
+        let assigned = plan_loaded(&state, id, &state_dir, None, false).expect("plan");
         assert_eq!(assigned.agent, "other");
         // A profile's own prompt replaces the spawn default; `{branch}` is empty outside git.
         assert_eq!(assigned.launch.argv, ["other", "T1 on "]);
 
-        let flagged = plan_loaded(&state, id, &state_dir, Some("@omp")).expect("plan");
+        let flagged = plan_loaded(&state, id, &state_dir, Some("@omp"), false).expect("plan");
         assert_eq!(flagged.agent, "omp");
 
         assert_eq!(
-            plan_loaded(&state, id, &state_dir, Some("nobody")),
+            plan_loaded(&state, id, &state_dir, Some("nobody"), false),
             Err(SpawnError::UnknownAgent("nobody".into()))
         );
     }
@@ -392,14 +437,14 @@ mod tests {
         let project = temp_dir("project");
         let (state_dir, state, id) = board(CONFIG, None);
         assert_eq!(
-            plan_loaded(&state, id, &state_dir, None),
+            plan_loaded(&state, id, &state_dir, None, false),
             Err(SpawnError::DeskTask)
         );
 
         let gone = project.join("gone");
         let (state_dir, state, id) = board(CONFIG, Some(&gone));
         assert_eq!(
-            plan_loaded(&state, id, &state_dir, None),
+            plan_loaded(&state, id, &state_dir, None, false),
             Err(SpawnError::MissingProject(
                 gone.to_string_lossy().into_owned()
             ))
@@ -407,16 +452,16 @@ mod tests {
 
         let (state_dir, state, id) = board("[agent.omp]\ncommand = [\"omp\"]\n", Some(&project));
         assert_eq!(
-            plan_loaded(&state, id, &state_dir, None),
+            plan_loaded(&state, id, &state_dir, None, false),
             Err(SpawnError::NoAgent)
         );
         assert_eq!(
-            plan_loaded(&state, id, &state_dir, Some("omp")),
+            plan_loaded(&state, id, &state_dir, Some("omp"), false),
             Err(SpawnError::NoTerminal)
         );
 
         let (state_dir, state, id) = board("[spawn]\nterminal = \"ghostty\"\n", Some(&project));
-        let error = plan_loaded(&state, id, &state_dir, None).expect_err("bad table");
+        let error = plan_loaded(&state, id, &state_dir, None, false).expect_err("bad table");
         assert_eq!(error.code(), "agent-config");
         assert!(error
             .to_string()
@@ -428,7 +473,7 @@ mod tests {
     fn run_hands_the_terminal_a_launcher_that_starts_the_agent() {
         let project = temp_dir("project");
         let (state_dir, state, id) = board(CONFIG, Some(&project));
-        let plan = plan_loaded(&state, id, &state_dir, None).expect("plan");
+        let plan = plan_loaded(&state, id, &state_dir, None, false).expect("plan");
 
         let mut opened = Vec::new();
         run(&plan, &state_dir, &mut |argv, dir| {
@@ -455,6 +500,58 @@ mod tests {
         .expect_err("refused");
         assert_eq!(error, SpawnError::Terminal("no such terminal".into()));
         assert!(!Path::new(&refused.expect("launcher path")).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_spawn_resumes_the_session_with_a_nudge_unless_fresh() {
+        let project = temp_dir("project");
+        let config = "[agent.omp]\ncommand = [\"omp\", \"--dir\", \"/s/t{number}\"]\n\
+            resume = [\"omp\", \"--dir\", \"/s/t{number}\", \"--continue\"]\n\
+            prompt_append = \"Ask before done.\"\n\n\
+            [agent.plain]\ncommand = [\"plain\"]\n\n\
+            [spawn]\nterminal = [\"term\", \"-e\"]\nagent = \"omp\"\n";
+        let (state_dir, state, id) = board(config, Some(&project));
+        let mut open = |_: &[String], _: &Path| Ok(());
+        let plan_for = |agent: Option<&str>, fresh: bool| {
+            plan_loaded(&state, id, &state_dir, agent, fresh).expect("plan")
+        };
+
+        // Nothing spawned yet: the full prompt, through `command`.
+        let first = plan_for(None, false);
+        assert!(!first.resumes);
+        assert_eq!(first.launch.argv[..3], ["omp", "--dir", "/s/t1"]);
+        assert!(first.launch.argv[3].ends_with("Ask before done."));
+        // A preview notes nothing, so it never turns the next spawn into a resume.
+        assert!(!plan_for(None, false).resumes);
+
+        run(&first, &state_dir, &mut open).expect("spawned");
+        let again = plan_for(None, false);
+        assert!(again.resumes);
+        assert_eq!(
+            again.launch.argv[..4],
+            ["omp", "--dir", "/s/t1", "--continue"]
+        );
+        let nudge = &again.launch.argv[4];
+        assert!(
+            nudge.starts_with("You are back on T1 (Fix {dir} login) in "),
+            "{nudge}"
+        );
+        assert!(!nudge.contains("Ask before done."), "the session holds it");
+        assert_eq!(
+            again.launch.env.get(crate::domain::AGENT_ENV),
+            Some(&"omp".to_string())
+        );
+
+        let fresh = plan_for(None, true);
+        assert!(!fresh.resumes);
+        assert_eq!(fresh.launch.argv, first.launch.argv);
+
+        // Another agent has no session of its own, and one without `resume` never resumes.
+        let plain = plan_for(Some("plain"), false);
+        assert!(!plain.resumes);
+        run(&plain, &state_dir, &mut open).expect("spawned");
+        assert!(!plan_for(Some("plain"), false).resumes);
     }
 
     #[cfg(unix)]

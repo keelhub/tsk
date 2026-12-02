@@ -15,6 +15,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 ### Added
 
 - `ctrl+t` and `tsk spawn T12` run an agent on a task in a new terminal window in the project folder, without Herdr or Rex ([spawn](https://gettsk.sh/docs/dispatch/#spawn-in-a-terminal)).
+- A profile's `resume` command lets a later spawn of the same task reopen its agent session with a nudge; `--fresh` starts over ([resume](https://gettsk.sh/docs/dispatch/#resume-a-spawn)).
 
 ## v0.14.1
 

@@ -798,6 +798,7 @@ fn windows_launcher_delivers_argv_and_env_verbatim_through_powershell() {
         ],
         prompt: Some(prompt.into()),
         prompt_append: None,
+        resume: None,
         env: [(
             "TSK_STATE_DIR".to_string(),
             state.to_string_lossy().into_owned(),
@@ -920,6 +921,7 @@ fn windows_launcher_hands_arguments_through_an_npm_powershell_shim_intact() {
             .to_vec(),
         prompt: Some(prompt.into()),
         prompt_append: None,
+        resume: None,
         env: env.clone().into(),
     };
     let output = run_windows_launcher(&dir, &bin, &notes, "first title\\");
@@ -931,6 +933,7 @@ fn windows_launcher_hands_arguments_through_an_npm_powershell_shim_intact() {
             .to_vec(),
         prompt: Some("second".into()),
         prompt_append: None,
+        resume: None,
         env: env.into(),
     };
     let output = run_windows_launcher(&dir, &bin, &empty, "unused");
@@ -969,6 +972,7 @@ fn windows_launcher_refuses_a_batch_only_program_before_cmd_sees_task_text() {
         command: vec!["batchonly".into()],
         prompt: Some("{title}".into()),
         prompt_append: None,
+        resume: None,
         env: Default::default(),
     };
     let title = format!("x\" & echo pwned > \"{}\" & rem \"", injected.display());

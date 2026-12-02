@@ -132,6 +132,10 @@ impl BoardModel {
             }
             // A new terminal in the project folder, with any profile: no dispatch needed.
             commands.push(command("spawn agent in terminal", BoardIntent::SpawnAgent));
+            commands.push(command(
+                "spawn fresh agent in terminal",
+                BoardIntent::SpawnAgentFresh,
+            ));
         }
         // A step selected on the open task page: the alt+↑/↓ moves, findable by name.
         if self.page_step_selected() {

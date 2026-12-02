@@ -116,9 +116,24 @@ A spawn runs an agent on a task without Herdr or Rex: it opens a new window of y
 
 - The agent gets the profile's `prompt`, or a spawn prompt that asks it to set the task started, read the project's agent instructions, and hand back with a review or a block. `prompt_append` and [project settings](/docs/storage/#project-settings) apply as in a dispatch.
 - In a profile's own prompt, `{worktree}` is the project folder, `{branch}` the branch checked out there, and `{base}` empty.
-- tsk keeps no record of the window: it never relaunches, checks, or closes it, and [`tsk reply --send`](/docs/cli/#reply) cannot reach its agent.
+- tsk keeps no record of the window on the task: it never relaunches, checks, or closes it, and [`tsk reply --send`](/docs/cli/#reply) cannot reach its agent.
 - A desk task refuses, as it has no folder. A task assigned to you or a person runs `[spawn] agent`.
 - `ctrl+t` acts on the cursor task only, never on a marked set.
+
+### Resume a spawn
+
+A profile with a `resume` command picks its session up again. The first spawn of a task runs `command` with the prompt. Every later spawn of that task with the same agent runs `resume` with a short nudge instead: it asks the agent to read what changed on the task and carry on.
+
+```toml
+[agent.omp]
+command = ["omp", "--session-dir", "/home/you/.tsk/sessions/t{number}"]
+resume = ["omp", "--session-dir", "/home/you/.tsk/sessions/t{number}", "--continue"]
+```
+
+- tsk does not know your agent's sessions. Give each task its own session, as `{number}` does above, so `resume` reopens that task's session and not the folder's latest one.
+- `tsk spawn T12 --fresh`, or palette **spawn fresh agent in terminal**, runs `command` with the full prompt again.
+- tsk notes each spawn in [`spawns/`](/docs/storage/#files) in the state directory. `--show-prompt` notes nothing.
+- A profile without `resume` starts fresh every time.
 
 ## Base branch
 

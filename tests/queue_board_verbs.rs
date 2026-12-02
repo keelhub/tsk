@@ -3210,6 +3210,7 @@ fn palette_lists_exactly_m1_commands_for_selection_filters_by_subsequence_and_di
         "set base",
         "set after (wait for)…",
         "spawn agent in terminal",
+        "spawn fresh agent in terminal",
         "set project title…",
         "add task",
         "delete task",

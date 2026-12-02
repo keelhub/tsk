@@ -346,6 +346,8 @@ pub enum BoardIntent {
     /// `ctrl+t` — open a new terminal in the cursor task's project folder and run an agent on
     /// the task there ([`crate::spawn`]). No worktree, no host, and nothing saved.
     SpawnAgent,
+    /// Palette-only: [`Self::SpawnAgent`] in a new session, never resuming an earlier one.
+    SpawnAgentFresh,
     /// Cleanup modal choices. y removes safely, n completes only, Esc cancels both.
     ConfirmCleanup,
     KeepCleanup,

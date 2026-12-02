@@ -34,6 +34,7 @@ Where tsk keeps your tasks and settings, how to configure it, and how to back it
 | `backup-repos/` | Local clones of backup targets |
 | `update.json` | The cached [update check](#update-check) |
 | `fetch-stamps.json` | When each repository's remote was last fetched. Dispatch, the base picker, and cleanup reuse a fetch from the last 60 seconds. Safe to delete |
+| `spawns/` | One empty file per task and agent a [spawn](/docs/dispatch/#resume-a-spawn) could resume. Safe to delete: the next spawn then starts fresh |
 | `launchers/` | Dispatch launchers. Each one deletes itself once its agent starts |
 | `cleanups/` | Marks of worktree removals under way. After an interrupted removal, the next cleanup refuses and says how to finish by hand |
 | `worktrees/` | [Dispatch](/docs/dispatch/#names) worktrees, one folder per repository, unless [`[dispatch]`](#worktree-location) moves them. Never backed up |
@@ -64,6 +65,7 @@ PI_PROVIDER = "anthropic"
 | `command` | Yes | The program and its arguments, as a list of strings |
 | `prompt` | No | The agent's first message. Without it, tsk uses its default prompt |
 | `prompt_append` | No | Text added after the default prompt. A profile sets `prompt` or `prompt_append`, not both |
+| `resume` | No | The command a later [spawn](/docs/dispatch/#resume-a-spawn) of the same task runs instead of `command`, to reopen its session. It gets a short nudge as its last argument, not the prompt |
 | `env` | No | Environment variables for this agent only, as strings |
 
 - A name follows the thread rules: lowercase letters, digits, `-` and `.`, starting with a letter or digit, up to 32 characters. Quote a name with dots: `[agent."review.strict"]`.
@@ -71,7 +73,7 @@ PI_PROVIDER = "anthropic"
 
 ### Prompt and placeholders
 
-The prompt goes to the command as its last argument. `command`, `prompt`, and both `prompt_append` keys can use these placeholders; tsk replaces nothing else.
+The prompt goes to the command as its last argument. `command`, `resume`, `prompt`, and both `prompt_append` keys can use these placeholders; tsk replaces nothing else.
 
 | Placeholder | Value |
 | --- | --- |

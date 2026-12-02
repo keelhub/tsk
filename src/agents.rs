@@ -60,6 +60,10 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   prompt = "…"         replaces the default prompt below
 #   prompt_append = "…"  adds to the end of the default prompt; setting it
 #                        together with `prompt` is a config error
+#   resume = ["program", "arg", ...]
+#                        what a later `tsk spawn` (ctrl+t) of the same task
+#                        runs instead of `command`, to reopen its session;
+#                        it gets a short nudge, not the prompt
 #   [agent.<name>.env]   extra environment variables, as strings
 #   KEY = "value"
 #
@@ -366,6 +370,12 @@ pub const SPAWN_PROMPT: &str = "You were started on T{number} ({title}) in {work
 4. Set the task to review with what you did and what to check: `tsk status {number} review --on {on} --done \"…\" --check \"…\"`, one `--check` per thing to verify, adding `--next` for what comes after. When you need a decision, block it with your question: `tsk status {number} blocked --on {on} --why \"…\"`, adding `--needs` and one `--option` per choice, then stop. If your notes name someone else to hand it to, use that name instead of {on}.
 5. Never set the task to done; the person who reviews it does.";
 
+/// The nudge `tsk spawn` sends when it resumes a task's earlier session: the session already
+/// holds its brief, so this only says what to read before carrying on.
+pub const SPAWN_RESUME_PROMPT: &str = "You are back on T{number} ({title}) in {worktree}: this session was closed and has been reopened.
+
+Run `tsk list {number} --json` and read what changed while you were away: the status, replies on an open block or review, and whichever of `past_blocks` and `past_reviews` closed last. Then carry on from where you stopped, or say what is left.";
+
 /// All agent profiles loaded from one state directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentProfiles {
@@ -538,6 +548,9 @@ pub struct AgentProfile {
     pub prompt: Option<String>,
     /// Text added after the default prompt; never set together with `prompt`.
     pub prompt_append: Option<String>,
+    /// The command a later `tsk spawn` of the same task runs instead of `command`, to pick
+    /// its earlier session up again.
+    pub resume: Option<Vec<String>>,
     pub env: BTreeMap<String, String>,
 }
 
@@ -597,6 +610,27 @@ impl AgentProfile {
             argv,
             env: self.env.clone(),
         }
+    }
+
+    /// The launch that picks an earlier spawn of the task up again: the `resume` command with
+    /// [`SPAWN_RESUME_PROMPT`] as its last argument. `None` for a profile without `resume`.
+    pub fn render_resume(
+        &self,
+        context: &RenderContext<'_>,
+        project: Option<&ProjectSettings>,
+    ) -> Option<RenderedLaunch> {
+        let on = project.map_or(crate::domain::OWNER, ProjectSettings::on);
+        let mut argv = self
+            .resume
+            .as_ref()?
+            .iter()
+            .map(|argument| render_template(argument, context, on))
+            .collect::<Vec<_>>();
+        argv.push(render_template(SPAWN_RESUME_PROMPT, context, on));
+        Some(RenderedLaunch {
+            argv,
+            env: self.env.clone(),
+        })
     }
 }
 
@@ -1193,11 +1227,12 @@ fn invalid_profile(name: &str, message: impl Into<String>) -> AgentLoadError {
 }
 
 fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, AgentLoadError> {
-    if let Some(key) = table
-        .iter()
-        .map(|(key, _)| key)
-        .find(|key| !matches!(*key, "command" | "prompt" | "prompt_append" | "env"))
-    {
+    if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
+        !matches!(
+            *key,
+            "command" | "prompt" | "prompt_append" | "resume" | "env"
+        )
+    }) {
         return Err(invalid_profile(name, format!("unknown key {key:?}")));
     }
 
@@ -1239,6 +1274,23 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
         ));
     }
 
+    let resume = match table.get("resume") {
+        None => None,
+        Some(item) => Some(
+            item.as_array()
+                .filter(|array| !array.is_empty())
+                .ok_or_else(|| invalid_profile(name, "resume must be a non-empty command array"))?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| invalid_profile(name, "resume entries must be strings"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    };
+
     let env = match table.get("env") {
         None => BTreeMap::new(),
         Some(item) => item
@@ -1258,6 +1310,7 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
         command,
         prompt,
         prompt_append,
+        resume,
         env,
     })
 }
@@ -1872,6 +1925,7 @@ command = ["pi"]
             ],
             prompt: Some("Task T{number}\n{notes}\n{steps}".into()),
             prompt_append: None,
+            resume: None,
             env: Default::default(),
         };
 
@@ -1899,6 +1953,7 @@ command = ["pi"]
             command: vec!["fable".into()],
             prompt: None,
             prompt_append: None,
+            resume: None,
             env: Default::default(),
         };
 
@@ -1918,6 +1973,7 @@ command = ["pi"]
             command: vec!["pi".into(), "--model".into(), "opus".into()],
             prompt: Some("Review T{number}: {title}".into()),
             prompt_append: None,
+            resume: None,
             env: Default::default(),
         };
 
@@ -1935,6 +1991,7 @@ command = ["pi"]
             command: vec!["pi".into()],
             prompt: None,
             prompt_append: None,
+            resume: None,
             env: Default::default(),
         };
 
@@ -2135,6 +2192,7 @@ then set review again.
             ],
             prompt: Some("Do T{number}: {title}".into()),
             prompt_append: None,
+            resume: None,
             env: [("TSK_TEST_KEY".to_string(), "secret value".to_string())].into(),
         };
         let rendered = profile.render(&RenderContext { title, ..context() }, None);
@@ -2252,6 +2310,7 @@ then set review again.
             command: vec!["agent".into()],
             prompt: Some("{title}".into()),
             prompt_append: None,
+            resume: None,
             env: [("API_TOKEN".to_string(), "it's secret".to_string())].into(),
         };
         let rendered = profile.render(&context(), None);
@@ -2354,6 +2413,7 @@ then set review again.
             command: vec!["claude".into(), "--add-dir".into(), "{worktree}".into()],
             prompt: Some("Don't \"quote\" $HOME %PATH% `x`; T{number}\ncafé".into()),
             prompt_append: None,
+            resume: None,
             env: [(
                 "GIT_AUTHOR_NAME".to_string(),
                 "a \"b\" (via tsk)".to_string(),

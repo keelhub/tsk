@@ -145,8 +145,8 @@ const DISPATCH_USAGE: &[&str] = &[
     "tsk dispatch <task> --show-prompt [--base <branch>] [--state-dir <dir>]",
 ];
 const SPAWN_USAGE: &[&str] = &[
-    "tsk spawn <task> [--agent <profile>] [--state-dir <dir>]",
-    "tsk spawn <task> --show-prompt [--agent <profile>] [--state-dir <dir>]",
+    "tsk spawn <task> [--agent <profile>] [--fresh] [--state-dir <dir>]",
+    "tsk spawn <task> --show-prompt [--agent <profile>] [--fresh] [--state-dir <dir>]",
 ];
 const CLEAN_USAGE: &[&str] = &["tsk clean <task> [--merge] [--json] [--state-dir <dir>]"];
 const PROJECT_USAGE: &[&str] = &[
@@ -1774,6 +1774,10 @@ pub fn spawn_help() -> CliOutput {
                         "run this profile; the default is the task's agent, then [spawn] agent",
                     ),
                     (
+                        "--fresh",
+                        "start a new session, even when the profile could resume the task's last one",
+                    ),
+                    (
                         "--show-prompt",
                         "print the terminal, command, and prompt a spawn would use; open nothing",
                     ),
@@ -2052,7 +2056,8 @@ fn command_line(argv: &[String]) -> String {
 pub fn spawned(plan: crate::spawn::SpawnPlan) -> CliOutput {
     CliOutput {
         stdout: format!(
-            "spawned @{} on T{} in {}\n",
+            "{} @{} on T{} in {}\n",
+            if plan.resumes { "resumed" } else { "spawned" },
             terminal_text(&plan.agent),
             plan.number,
             terminal_text(&plan.project.to_string_lossy())
@@ -2072,7 +2077,7 @@ pub fn spawn_preview(plan: crate::spawn::SpawnPlan) -> CliOutput {
         .expect("a rendered launch ends with its prompt");
     let env_names = plan.launch.env.keys().cloned().collect::<Vec<_>>();
     let mut stdout = format!(
-        "T{} for @{} in {}, nothing opened\nterminal: {}\ncommand: {}\nenv: {} (values not shown)\nprompt:\n",
+        "T{} for @{} in {}, nothing opened\nterminal: {}\ncommand: {}\nenv: {} (values not shown)\n",
         plan.number,
         terminal_text(&plan.agent),
         terminal_text(&plan.project.to_string_lossy()),
@@ -2080,6 +2085,10 @@ pub fn spawn_preview(plan: crate::spawn::SpawnPlan) -> CliOutput {
         command_line(command),
         terminal_text(&env_names.join(", ")),
     );
+    if plan.resumes {
+        stdout.push_str("spawned before: this resumes that session; --fresh starts a new one\n");
+    }
+    stdout.push_str("prompt:\n");
     for line in prompt.split('\n') {
         stdout.push_str(&terminal_text(line));
         stdout.push('\n');

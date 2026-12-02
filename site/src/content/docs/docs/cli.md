@@ -556,19 +556,20 @@ You were dispatched to T12 (Fix the parser) in worktree …
 Opens a new terminal window in the task's project folder and runs an agent there on the task. It needs no Herdr or Rex, and makes no worktree or branch. [Spawn in a terminal](/docs/dispatch/#spawn-in-a-terminal) explains the terminal setting and the prompt.
 
 ```text
-tsk spawn <task> [--agent <profile>] [--state-dir <dir>]
-tsk spawn <task> --show-prompt [--agent <profile>] [--state-dir <dir>]
+tsk spawn <task> [--agent <profile>] [--fresh] [--state-dir <dir>]
+tsk spawn <task> --show-prompt [--agent <profile>] [--fresh] [--state-dir <dir>]
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--agent <profile>` | Run this profile. Without it: the task's agent assignee, else [`[spawn] agent`](/docs/storage/#spawn-terminal) |
-| `--show-prompt` | Print the terminal command, the agent command, and the prompt a spawn would use. Opens nothing |
+| `--fresh` | Start a new session, even when the profile could [resume](/docs/dispatch/#resume-a-spawn) the task's last one |
+| `--show-prompt` | Print the terminal command, the agent command, and the prompt a spawn would use. Opens nothing. It says when the spawn would resume |
 
 - Spawn needs `[spawn] terminal` in [`config.toml`](/docs/storage/#spawn-terminal) and a task in a project whose folder exists. The project need not be a Git repository.
-- It saves nothing: the status, the assignee, and any dispatch stay as they are. The prompt asks the agent to set the task `started`.
+- It saves nothing to the board: the status, the assignee, and any dispatch stay as they are. The prompt asks the agent to set the task `started`.
 - Any status works, and spawning the same task twice opens two windows.
-- Output is `spawned @omp on T12 in <project folder>`.
+- Output is `spawned @omp on T12 in <project folder>`, or `resumed @omp on …` when it reopened an earlier session.
 - A terminal that cannot start, or exits with an error at once, refuses with `terminal-failed`.
 - Spawn does not run on Windows.
 

@@ -133,6 +133,8 @@ pub struct FlagSpawn {
     pub task: Option<TaskAddress>,
     /// `--agent <profile>`: run this profile, whoever the task is assigned to.
     pub agent: Option<String>,
+    /// `--fresh`: start a new session even when an earlier spawn could be resumed.
+    pub fresh: bool,
     pub show_prompt: bool,
     pub state_dir: Option<PathBuf>,
     pub help: bool,
@@ -145,6 +147,7 @@ pub fn parse_flag_spawn(args: &[String]) -> Result<FlagSpawn, String> {
     let mut parsed = FlagSpawn {
         task: None,
         agent: None,
+        fresh: false,
         show_prompt: false,
         state_dir: None,
         help: false,
@@ -158,6 +161,10 @@ pub fn parse_flag_spawn(args: &[String]) -> Result<FlagSpawn, String> {
         match flag {
             "--show-prompt" => {
                 parsed.show_prompt = true;
+                index += 1;
+            }
+            "--fresh" => {
+                parsed.fresh = true;
                 index += 1;
             }
             flag if flag.starts_with("--agent=") => {

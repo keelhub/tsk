@@ -3013,7 +3013,7 @@ fn apply_board_intent(
             // Host work and its one durable save are owned by the application boundary.
             return Ok(IntentOutcome::None);
         }
-        BoardIntent::SpawnAgent => {
+        BoardIntent::SpawnAgent | BoardIntent::SpawnAgentFresh => {
             // The terminal is opened by the application boundary; nothing here changes.
             return Ok(IntentOutcome::None);
         }
